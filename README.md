@@ -37,3 +37,8 @@ These datasets are not official nautical charts.
 ## Maintainer
 
 CipuyDev
+
+## Building Detailed Regions
+
+See [regional builds](docs/BUILD.md) and [distribution](docs/DISTRIBUTION.md) for
+the build, validation, source attribution and release process.

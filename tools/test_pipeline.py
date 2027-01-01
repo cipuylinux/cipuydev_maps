@@ -1,0 +1,153 @@
+import gzip
+import io
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import build_region
+from inspect_region import TILE_LIMIT, expand, inspect, polygon_contains, sample_tile
+from range_source import range_source
+from verify_release import asset_url, stage_candidate, verified_asset
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        mock_env = patch.dict(os.environ, {"MAP_WORK_DIR": temp.name})
+        mock_env.start()
+        self.addCleanup(mock_env.stop)
+
+    def test_configuration_and_invalid_region(self):
+        regions = build_region.configuration()
+        self.assertEqual(len(regions), 7)
+        with self.assertRaisesRegex(ValueError, "Unknown region"):
+            build_region.build(SimpleNamespace(region="../bad", check_config=False))
+
+    def test_missing_tool(self):
+        with patch.dict(os.environ, {"PMTILES_BIN": str(self.work / "missing")}):
+            with self.assertRaisesRegex(ValueError, "CLI is missing"):
+                build_region.build(SimpleNamespace(region="jawa", check_config=False))
+
+    def test_existing_output_is_preserved(self):
+        path = self.work / "output/jawa-v1.pmtiles"
+        path.parent.mkdir()
+        path.write_bytes(b"existing")
+        with self.assertRaisesRegex(ValueError, "Output collision"):
+            build_region.build(SimpleNamespace(region="jawa", check_config=False))
+        self.assertEqual(path.read_bytes(), b"existing")
+
+    def test_interrupted_build_cleans_stage(self):
+        descriptor = self.work / "upstream.json"
+        descriptor.write_text("{}")
+        with (patch.object(build_region, "source_config", return_value={"mode": "local-pmtiles"}),
+              patch.object(build_region, "pmtiles_tool", return_value="pmtiles"),
+              patch.object(build_region, "run", return_value=b"pmtiles 1.31.2"),
+              patch.object(build_region, "extract", side_effect=KeyboardInterrupt)):
+            with self.assertRaises(KeyboardInterrupt):
+                build_region.build(SimpleNamespace(region="jawa", check_config=False))
+        self.assertEqual(list((self.work / "output").iterdir()), [])
+        self.assertEqual(list((self.work / "staging").iterdir()), [])
+
+    def test_runner_handles_signal(self):
+        command = [sys.executable, "-c", "import os, signal; os.kill(os.getppid(), signal.SIGTERM)"]
+        previous = signal.signal(signal.SIGTERM, build_region.interrupted)
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                build_region.run(command, self.work)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    def test_corrupted_archive_and_size_limit(self):
+        path = self.work / "broken.pmtiles"
+        path.write_bytes(b"x" * 200)
+        with self.assertRaisesRegex(ValueError, "PMTiles v3"):
+            inspect(path)
+        with self.assertRaisesRegex(ValueError, "Expanded"):
+            expand(gzip.compress(b"x" * (TILE_LIMIT + 1)), TILE_LIMIT)
+        with self.assertRaisesRegex(ValueError, "Truncated protobuf"):
+            sample_tile(gzip.compress(b"\x1a\x09x"))
+
+    def test_mvt_ocean_polygon_preserves_a_land_hole(self):
+        # Exterior [0,0]–[10,10], followed by the interior [3,3]–[7,7].
+        geometry = bytes([9, 0, 0, 26, 20, 0, 0, 20, 19, 0, 15,
+                          9, 6, 13, 26, 0, 8, 8, 0, 0, 7, 15])
+        self.assertTrue(polygon_contains(geometry, (2, 2)))
+        self.assertFalse(polygon_contains(geometry, (5, 5)))
+        self.assertFalse(polygon_contains(geometry, (11, 5)))
+
+    def test_catalog_keeps_baseline_and_hierarchy(self):
+        baseline = build_region.load_json(build_region.ROOT / "catalog.json")
+        receipt = {
+            "tag": "jawa-v1", "region": build_region.configuration()["jawa"],
+            "archive": {"sizeBytes": 800, "sha256": "a" * 64, "bounds": [104.5, -9.5, 116.35, -4.75],
+                        "minZoom": 0, "maxZoom": 14},
+            "source": {"dataDate": "2026-12-21", "name": "Test source", "attribution": "Test credits",
+                       "url": "https://example.org/input", "machineReadableUrl": "https://example.org/database"},
+        }
+        stage_candidate(receipt, self.work, published_at=None)
+        candidate = json.loads((self.work / "catalog.json").read_text())
+        self.assertEqual(candidate["groups"], baseline["groups"])
+        self.assertIn(baseline["regions"][0], candidate["regions"])
+        self.assertIsNone(candidate["regions"][-1]["publishedAt"])
+        self.assertEqual(baseline, build_region.load_json(build_region.ROOT / "catalog.json"))
+
+    def test_public_asset_must_match(self):
+        archive = {"sizeBytes": 800, "sha256": "a" * 64}
+        tag = "jawa-v1"
+        asset = {"name": f"{tag}.pmtiles", "state": "uploaded", "browser_download_url": asset_url(tag),
+                 "size": 800, "digest": f"sha256:{archive['sha256']}"}
+        release = {"tag_name": tag, "draft": False, "prerelease": False, "assets": [asset],
+                   "published_at": "2027-01-01T03:58:13Z"}
+        self.assertEqual(verified_asset(release, tag, archive)[0], asset)
+        for invalid in ({"size": 801}, {"digest": None}, {"browser_download_url": "https://example.org"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "differs"):
+                verified_asset({**release, "assets": [{**asset, **invalid}]}, tag, archive)
+        with self.assertRaisesRegex(ValueError, "published public"):
+            verified_asset({**release, "draft": True}, tag, archive)
+
+
+class RangeTests(unittest.TestCase):
+    def test_range_budget_and_no_whole_object_request(self):
+        etag = '"pinned"'
+        size = 18000
+        requests = []
+
+        def fake_open(request, timeout):
+            requests.append(request)
+            interval = request.headers.get("Range")
+            if not interval:
+                response = io.BytesIO()
+                response.status = 200
+                response.headers = {"ETag": etag, "Content-Length": str(size)}
+                return response
+            start, end = map(int, interval[6:].split("-"))
+            length = end - start + 1
+            response = io.BytesIO((b"PMTiles\x03" + b"x" * size)[start:start + length])
+            response.status = 206
+            response.headers = {"ETag": etag, "Content-Length": str(length),
+                                "Content-Range": f"bytes {start}-{end}/{size}"}
+            return response
+
+        opener = SimpleNamespace(open=fake_open)
+        with patch("range_source.build_opener", return_value=opener):
+            with range_source("https://example.org/pinned.pmtiles", etag, 16385) as (url, stats):
+                with urlopen(Request(url, headers={"Range": "bytes=16384-16384"}), timeout=2) as result:
+                    self.assertEqual(result.read(), b"x")
+                for interval, error in [("bytes=0-17999", 416), ("bytes=16385-16385", 502)]:
+                    with self.subTest(interval=interval), self.assertRaises(HTTPError) as raised:
+                        urlopen(Request(url, headers={"Range": interval}), timeout=2)
+                    self.assertEqual(raised.exception.code, error)
+                self.assertEqual(stats["reservedRangeBytes"], 16385)
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(requests[-1].headers["If-match"], etag)

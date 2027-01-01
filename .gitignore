@@ -20,3 +20,14 @@
 .env
 .env.*
 __pycache__/
+
+# Local build and release artifacts
+.cache/
+build-receipt.json
+release-receipt.json
+upstream.json
+*.log
+*.sqlite
+*.pbf
+*.jar
+*.deb

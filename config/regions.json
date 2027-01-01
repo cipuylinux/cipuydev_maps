@@ -1,0 +1,17 @@
+{
+  "regions": {
+    "jawa": {"name": "Jawa dan Perairan Sekitarnya", "bounds": [104.5, -9.5, 116.35, -4.75]},
+    "sumatra": {"name": "Sumatra dan Perairan Sekitarnya", "bounds": [94.5, -6.5, 109.25, 7.5]},
+    "bali-nusra": {"name": "Bali, Nusa Tenggara dan Perairan Sekitarnya", "bounds": [114.25, -11.75, 126.5, -5.25]},
+    "kalimantan": {"name": "Kalimantan dan Perairan Sekitarnya", "bounds": [107.25, -5.25, 120.0, 7.75]},
+    "sulawesi": {"name": "Sulawesi dan Perairan Sekitarnya", "bounds": [117.5, -8.5, 126.75, 6.0]},
+    "maluku": {"name": "Maluku dan Perairan Sekitarnya", "bounds": [124.0, -9.5, 135.75, 4.0]},
+    "papua": {"name": "Papua dan Perairan Sekitarnya", "bounds": [129.0, -10.5, 142.5, 2.0]}
+  },
+  "defaults": {"parentId": "indonesia", "countryCode": "ID", "version": 1, "minZoom": 0, "maxZoom": 14},
+  "overlaps": [
+    ["sumatra", "jawa"], ["sumatra", "kalimantan"], ["jawa", "kalimantan"],
+    ["jawa", "bali-nusra"], ["kalimantan", "sulawesi"], ["bali-nusra", "sulawesi"],
+    ["bali-nusra", "maluku"], ["sulawesi", "maluku"], ["maluku", "papua"]
+  ]
+}
