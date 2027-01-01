@@ -1,0 +1,22 @@
+# Geographic datasets
+*.pmtiles
+*.mbtiles
+*.osm
+*.osm.pbf
+*.gpkg
+*.parquet
+*.shp
+*.shx
+*.dbf
+
+# Temporary files
+*.part
+*.tmp
+*.bak
+*.zip
+*.tar.gz
+
+# Local configuration
+.env
+.env.*
+__pycache__/
