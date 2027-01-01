@@ -46,6 +46,32 @@
       "attribution": "Made with Natural Earth. www.naturalearthdata.com",
       "license": "Public Domain",
       "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/indonesia-base-v1/indonesia-base-v1.pmtiles"
+    },
+    {
+      "schemaVersion": 1,
+      "formatVersion": 3,
+      "regionId": "jawa",
+      "parentId": "indonesia",
+      "countryCode": "ID",
+      "isBaseMap": false,
+      "name": "Jawa dan Perairan Sekitarnya",
+      "version": 1,
+      "publishedAt": null,
+      "dataDate": "2026-12-31",
+      "sizeBytes": 581644598,
+      "sha256": "f78cf724cb1f98c5c4cf4599419afe48e443c72b0aace4efe37c1cf4302641e7",
+      "bounds": {
+        "minLon": 104.5,
+        "minLat": -9.5,
+        "maxLon": 116.35,
+        "maxLat": -4.75
+      },
+      "minZoom": 0,
+      "maxZoom": 14,
+      "source": "Geofabrik Indonesia · Planetiler 0.10.2 / OpenMapTiles",
+      "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
+      "license": "ODbL 1.0",
+      "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/jawa-v1/jawa-v1.pmtiles"
     }
   ]
 }
