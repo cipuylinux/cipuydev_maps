@@ -94,10 +94,13 @@ def main():
     try:
         region = configuration().get(args.region)
         require(region, f"Unknown region: {args.region}")
-        tag, output, staging = output_paths(external_work_dir(), region)
+        work = external_work_dir()
+        tag, output, staging = output_paths(work, region)
         verified = staging / "verified"
-        require(not verified.exists(), f"Verified staging already exists: {verified}")
-        receipt = load_json(staging / "build-receipt.json")
+        require(not verified.exists() and not verified.is_symlink(), f"Verified staging already exists: {verified}")
+        receipt_path = staging / "build-receipt.json"
+        require(receipt_path.resolve().is_relative_to(work), "Build receipt must stay inside MAP_WORK_DIR")
+        receipt = load_json(receipt_path)
         archive = receipt["archive"]
         require(receipt["tag"] == tag and receipt["region"] == region and
                 output.stat().st_size == archive["sizeBytes"] and digest(output) == archive["sha256"],

@@ -14,15 +14,16 @@ The archive is an offline geographic reference. Retain the existing Indonesia ov
 
 ## Maintainer workflow
 
-Check the external build receipt and preview. The preview sets `publishedAt` to null pending publication. Keep the preview outside the public catalog.
+From the repository root, check the build receipt and preview in the local workspace. The preview sets `publishedAt` to null pending publication. Keep the preview outside the public catalog.
 
 ```bash
-(cd "$MAP_WORK_DIR/output" && sha256sum -c ../staging/jawa-v1/SHA256SUMS)
+map_work_dir="${MAP_WORK_DIR:-$PWD/data}"
+(cd "$map_work_dir/output" && sha256sum -c ../staging/jawa-v1/SHA256SUMS)
 gh release create jawa-v1 --repo cipuylinux/cipuydev_maps --draft \
   --title "Jawa dan Perairan Sekitarnya v1" \
-  --notes-file "$MAP_WORK_DIR/staging/jawa-v1/release-notes.md" \
-  "$MAP_WORK_DIR/output/jawa-v1.pmtiles" "$MAP_WORK_DIR/staging/jawa-v1/SHA256SUMS" \
-  "$MAP_WORK_DIR/staging/jawa-v1/source-inventory.json"
+  --notes-file "$map_work_dir/staging/jawa-v1/release-notes.md" \
+  "$map_work_dir/output/jawa-v1.pmtiles" "$map_work_dir/staging/jawa-v1/SHA256SUMS" \
+  "$map_work_dir/staging/jawa-v1/source-inventory.json"
 ```
 
 The maintainer reviews and publishes the draft. The verifier reads the public GitHub REST API without credentials and requires the exact tag, asset URL, size, and GitHub-reported SHA-256 to match the local archive. It fails on draft and prerelease state, and on missing digest.
@@ -31,4 +32,4 @@ The maintainer reviews and publishes the draft. The verifier reads the public Gi
 python3 -B tools/verify_release.py jawa
 ```
 
-Review the verified catalog diff in `$MAP_WORK_DIR/staging/jawa-v1/verified/`. Copy the verified catalog and manifest into the repository after review. Any required access to the corresponding machine-readable data must be live at publication. The verifier only stages files externally. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets)
+Review the verified catalog diff in the workspace's `staging/jawa-v1/verified/` directory. Copy the verified catalog and manifest into the repository after review. Any required access to the corresponding machine-readable data must be live at publication. The verifier writes its results to the local workspace. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets)

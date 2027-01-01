@@ -40,5 +40,10 @@ CipuyDev
 
 ## Building Detailed Regions
 
+The build uses the repository's ignored `data/` directory by default. From
+the repository root, run `bash tools/build_region.sh sumatra` with the local
+inputs and tools in place. Keep a backup of `data/` because `git clean -fdx`
+can delete it, including the local sources and finished maps.
+
 See [regional builds](docs/BUILD.md) and [distribution](docs/DISTRIBUTION.md) for
 the build, validation, source attribution and release process.

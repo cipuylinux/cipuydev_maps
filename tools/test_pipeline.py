@@ -34,6 +34,38 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown region"):
             build_region.build(SimpleNamespace(region="../bad", check_config=False))
 
+    def test_default_workspace_from_another_directory(self):
+        env = {key: value for key, value in os.environ.items() if key != "MAP_WORK_DIR"}
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", "from build_region import external_work_dir; print(external_work_dir())"],
+            cwd=self.work, env={**env, "PYTHONPATH": str(build_region.ROOT / "tools")},
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(Path(result.stdout.strip()), build_region.ROOT / "data")
+
+    def test_workspace_override_containment(self):
+        self.assertEqual(build_region.external_work_dir(), self.work.resolve())
+        self.work.joinpath("repo-link").symlink_to(build_region.ROOT / "tools")
+        for path in (build_region.DEFAULT_WORK_DIR, build_region.ROOT, build_region.ROOT.parent,
+                     build_region.ROOT / "tools", build_region.DEFAULT_WORK_DIR / "source",
+                     self.work / "repo-link"):
+            with self.subTest(path=path), patch.dict(os.environ, {"MAP_WORK_DIR": str(path)}):
+                if path == build_region.DEFAULT_WORK_DIR:
+                    self.assertEqual(build_region.external_work_dir(), path)
+                else:
+                    with self.assertRaisesRegex(ValueError, "separate external directory"):
+                        build_region.external_work_dir()
+
+    def test_output_and_staging_reject_symlink_escape(self):
+        region = build_region.configuration()["sumatra"]
+        for name in ("output", "staging"):
+            with self.subTest(name=name):
+                link = self.work / name
+                link.symlink_to(build_region.ROOT / "docs")
+                with self.assertRaisesRegex(ValueError, "inside MAP_WORK_DIR"):
+                    build_region.output_paths(self.work, region)
+                link.unlink()
+
     def test_missing_tool(self):
         with patch.dict(os.environ, {"PMTILES_BIN": str(self.work / "missing")}):
             with self.assertRaisesRegex(ValueError, "CLI is missing"):
@@ -89,8 +121,8 @@ class PipelineTests(unittest.TestCase):
     def test_catalog_keeps_baseline_and_hierarchy(self):
         baseline = build_region.load_json(build_region.ROOT / "catalog.json")
         receipt = {
-            "tag": "jawa-v1", "region": build_region.configuration()["jawa"],
-            "archive": {"sizeBytes": 800, "sha256": "a" * 64, "bounds": [104.5, -9.5, 116.35, -4.75],
+            "tag": "sumatra-v1", "region": build_region.configuration()["sumatra"],
+            "archive": {"sizeBytes": 800, "sha256": "a" * 64, "bounds": [94.5, -6.5, 109.25, 7.5],
                         "minZoom": 0, "maxZoom": 14},
             "source": {"dataDate": "2026-12-21", "name": "Test source", "attribution": "Test credits",
                        "url": "https://example.org/input", "machineReadableUrl": "https://example.org/database"},
@@ -98,7 +130,7 @@ class PipelineTests(unittest.TestCase):
         stage_candidate(receipt, self.work, published_at=None)
         candidate = json.loads((self.work / "catalog.json").read_text())
         self.assertEqual(candidate["groups"], baseline["groups"])
-        self.assertIn(baseline["regions"][0], candidate["regions"])
+        self.assertEqual(baseline["regions"], candidate["regions"][:-1])
         self.assertIsNone(candidate["regions"][-1]["publishedAt"])
         self.assertEqual(baseline, build_region.load_json(build_region.ROOT / "catalog.json"))
 

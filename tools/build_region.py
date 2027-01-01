@@ -21,6 +21,7 @@ from inspect_region import (PACKAGE_LIMIT, REQUIRED, TILE_LIMIT, bounds_valid, d
 from range_source import TRANSFER_LIMIT, range_source
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_WORK_DIR = ROOT / "data"
 GIB = 1024**3
 REPO = "cipuylinux/cipuydev_maps"
 LICENSE = "ODbL 1.0"
@@ -89,9 +90,11 @@ def configuration():
 
 def external_work_dir():
     value = os.environ.get("MAP_WORK_DIR")
-    require(value, "Set MAP_WORK_DIR to an external working directory")
-    work = Path(value).expanduser().resolve()
-    require(not work.is_relative_to(ROOT), "MAP_WORK_DIR must be outside this repository")
+    work = (Path(value).expanduser() if value else DEFAULT_WORK_DIR).resolve()
+    require(value or work == DEFAULT_WORK_DIR, "Default MAP_WORK_DIR must resolve to repository data/")
+    require(work == DEFAULT_WORK_DIR or
+            (not work.is_relative_to(ROOT) and not ROOT.is_relative_to(work)),
+            "MAP_WORK_DIR must be repository data/ or a separate external directory")
     return work
 
 
@@ -281,7 +284,11 @@ def samples(pmtiles, archive, stage, region, extra):
 
 def output_paths(work, region):
     tag = f"{region['regionId']}-v{region['version']}"
-    return tag, work / "output" / f"{tag}.pmtiles", work / "staging" / tag
+    destination = work / "output" / f"{tag}.pmtiles"
+    staging = work / "staging" / tag
+    require(destination.resolve().is_relative_to(work) and staging.resolve().is_relative_to(work),
+            "Output and staging must stay inside MAP_WORK_DIR")
+    return tag, destination, staging
 
 
 def build(args):
@@ -295,12 +302,13 @@ def build(args):
     tag, destination, staging = output_paths(work, region)
     require(not os.path.lexists(destination) and not os.path.lexists(staging), f"Output collision for {tag}")
     pmtiles = pmtiles_tool(work)
-    path = Path(os.environ.get("MAP_SOURCE_CONFIG", work / "upstream.json")).expanduser()
+    override = os.environ.get("MAP_SOURCE_CONFIG")
+    path = Path(override).expanduser() if override else work / "upstream.json"
+    require(override or path.resolve().is_relative_to(work),
+            "Default upstream configuration must stay inside MAP_WORK_DIR")
     require(path.is_file(), f"Approved upstream configuration is missing: {path}")
     source = source_config(path)
     java = planetiler_java(work) if source["mode"] == "planetiler" else None
-    require(destination.parent.resolve().is_relative_to(work) and staging.parent.resolve().is_relative_to(work),
-            "Output and staging must stay inside MAP_WORK_DIR")
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging.parent.mkdir(parents=True, exist_ok=True)
     require(shutil.disk_usage(destination.parent).free >= 4 * GIB, "At least 4 GiB free disk is required")

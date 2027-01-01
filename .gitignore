@@ -1,3 +1,6 @@
+# Local map workspace
+/data/
+
 # Geographic datasets
 *.pmtiles
 *.mbtiles

@@ -1,14 +1,15 @@
 # Regional builds
 
-Use Python 3.12, Bash and go-pmtiles 1.31.2. Keep inputs, work files and outputs on the same external filesystem. The build uses two PMTiles workers, or three Planetiler workers with a 1.5 GiB Java heap. Set `MAP_JAVA_HEAP_MIB` for a different heap between 1024 and 4096 MiB. It requires 4 GiB of free disk for extraction. Planetiler also needs 10 times the OSM input size plus 4 GiB free.
+Use Python 3.12, Bash and go-pmtiles 1.31.2. The build uses two PMTiles workers, or three Planetiler workers with a 1.5 GiB Java heap. Set `MAP_JAVA_HEAP_MIB` for a different heap between 1024 and 4096 MiB. It requires 4 GiB of free disk for extraction. Planetiler also needs 10 times the OSM input size plus 4 GiB free.
 
 ```bash
-export MAP_WORK_DIR="$(realpath ../cipuydev_maps_data)"
 bash tools/build_region.sh --check-config
-bash tools/build_region.sh jawa
+bash tools/build_region.sh sumatra
 ```
 
-PMTiles is resolved from `PMTILES_BIN`, `$MAP_WORK_DIR/tools/pmtiles` or `PATH`. Set `MAP_SOURCE_CONFIG` to use a different local JSON file from the default `$MAP_WORK_DIR/upstream.json`. Use one complete source descriptor per approved snapshot. The build writes to `output/<region>-v<version>.pmtiles` and `staging/<region>-v<version>/` under the external directory. Use a separate work directory for rebuild comparisons. Existing output and release staging are protected against replacement. Partial work is discarded on handled interruptions. An extraction restarts from its dry run after interruption because the PMTiles CLI has no extract resume option.
+The tools resolve the default workspace as `<repository-root>/data` from the script location, so the current directory can vary. Override it with `MAP_WORK_DIR` to use a separate external workspace, for example for rebuild comparisons. Keep inputs, work files and outputs on the same filesystem. Within the workspace, `source/` holds inputs, `tools/` holds portable binaries, `work/` holds build intermediates, `output/` holds finished archives and `staging/` holds release metadata. Git ignores the entire repository `data/` tree. Back it up outside the repository before running commands such as `git clean -fdx`, which can delete ignored files.
+
+PMTiles is resolved from `PMTILES_BIN`, `tools/pmtiles` within the workspace or `PATH`. Set `MAP_SOURCE_CONFIG` to select a local JSON file other than the default workspace `upstream.json`. Use one complete source descriptor per approved snapshot. The build writes to `output/<region>-v<version>.pmtiles` and `staging/<region>-v<version>/` within the workspace. Existing output and release staging are protected against replacement. Partial work is discarded on handled interruptions. An extraction restarts from its dry run after interruption because the PMTiles CLI has no extract resume option.
 
 ## Approved sources
 
@@ -26,7 +27,7 @@ All modes require the fields below. Fill them from the actual provider, pinned s
 
 For remote archives, also set `etag` to the strong ETag returned by HEAD, including its quote characters. Use the final HTTPS URL. Redirects and servers without a matching ETag and exact HTTP 206 byte ranges fail preflight. Start with a bounded Range request and use `pmtiles show` and `extract --dry-run` before tile transfer. The loopback range server enforces a cumulative limit of 2 GiB across the probe, metadata, dry run, extraction and retries. Set `transferLimitBytes` to lower it. Server permission must cover both offline extraction and the expected request volume.
 
-For local archives, set `archive` to an object with `path` relative to the external directory and `sha256` for that file. Approve redistribution before using this mode. Both extraction modes require clustered OpenMapTiles MVT/gzip covering the configured extent and zooms. Format or schema mismatches stop the build.
+For local archives, set `archive` to an object with `path` relative to the workspace and `sha256` for that file. Approve redistribution before using this mode. Both extraction modes require clustered OpenMapTiles MVT/gzip covering the configured extent and zooms. Format or schema mismatches stop the build.
 
 ## Local Geofabrik and Planetiler
 
@@ -34,9 +35,9 @@ Use the [Planetiler v0.10.2 jar](https://github.com/onthegomap/planetiler/releas
 
 Choose dated [Geofabrik Indonesia extracts](https://download.geofabrik.de/asia/indonesia/) and compare their clipping polygons with the region before downloading. The national extract, used with the configured Planetiler output bounds, includes the required Lampung and Bali coasts. The [Jawa clip polygon](https://download.geofabrik.de/asia/indonesia/java/java.poly) places the Bakauheni terminal and the Gilimanuk sample outside that extract. If using multiple extracts, prepare one consistent regional PBF with preserved ways and relations, matching replication dates and a checked clip boundary.
 
-Check aggregate declared bytes before acquisition and keep downloads in the external directory. For stable URLs supporting Range, `curl --fail --location --continue-at - --output FILE.part URL` resumes a partial download. Compare the finished size and published checksum before renaming the partial file. Record the PBF replication timestamp from `osmium fileinfo`. For each input, optionally include `url`, `sizeBytes` and `lastModified` alongside the required `sha256` in the source descriptor. These public fields go into the staged source inventory.
+Check aggregate declared bytes before acquisition and keep downloads in the workspace. For stable URLs supporting Range, `curl --fail --location --continue-at - --output FILE.part URL` resumes a partial download. Compare the finished size and published checksum before renaming the partial file. Record the PBF replication timestamp from `osmium fileinfo`. For each input, optionally include `url`, `sizeBytes` and `lastModified` alongside the required `sha256` in the source descriptor. These public fields go into the staged source inventory.
 
-The build runs with Planetiler downloads and Wikidata fetching disabled. Its node and multipolygon stores are disk-backed. Planetiler logs are retained under `$MAP_WORK_DIR/work/planetiler/`, along with a raw PMTiles checkpoint keyed to the input checksums and build settings. If final inspection fails, fix the issue and rerun the same command to reuse the checkpoint. A new input or rendering setting selects a new checkpoint. The final archive is copied from that checkpoint before writing release metadata.
+The build runs with Planetiler downloads and Wikidata fetching disabled. Its node and multipolygon stores are disk-backed. Planetiler logs are retained under `work/planetiler/` in the workspace, along with a raw PMTiles checkpoint keyed to the input checksums and build arguments, including resolved input paths. If final inspection fails, fix the issue and rerun the same command from the same workspace location to reuse the checkpoint. The final archive is copied from that checkpoint before writing release metadata.
 
 ## Coverage and review
 
