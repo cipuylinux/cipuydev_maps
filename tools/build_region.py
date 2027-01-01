@@ -16,8 +16,9 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from urllib.parse import urlsplit
 
-from inspect_region import (PACKAGE_LIMIT, REQUIRED, TILE_LIMIT, bounds_valid, digest, inspect,
-                            mercator_position, require, sample_tile, tile_coordinates)
+from inspect_region import (EmptyTileError, PACKAGE_LIMIT, REQUIRED, TILE_LIMIT, bounds_valid,
+                            digest, inspect, mercator_position, remove_empty_tiles, require,
+                            sample_tile, tile_coordinates)
 from range_source import TRANSFER_LIMIT, range_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -322,7 +323,16 @@ def build(args):
             stats = extract(pmtiles, source, region, archive, stage, work)
         # Planetiler emits tile data before metadata and leaves. PMTiles edit
         # rewrites the sections in the order required by the offline reader.
-        info = inspect(archive, client_layout=False)
+        try:
+            info = inspect(archive, client_layout=False)
+        except EmptyTileError:
+            if source["mode"] != "planetiler":
+                raise
+            repacked = stage / "nonempty.pmtiles"
+            stats["emptyTilesRemoved"] = remove_empty_tiles(archive, repacked)
+            print(f"Removed {stats['emptyTilesRemoved']} empty MVT entries from the Planetiler archive", flush=True)
+            repacked.replace(archive)
+            info = inspect(archive)
         require(all(abs(actual - requested) <= 1e-7 + 1e-12
                     for actual, requested in zip(info["bounds"], region["bounds"])) and
                 (info["minZoom"], info["maxZoom"]) == (region["minZoom"], region["maxZoom"]),

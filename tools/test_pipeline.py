@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -14,7 +15,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import build_region
-from inspect_region import TILE_LIMIT, expand, inspect, polygon_contains, sample_tile
+from inspect_region import (EmptyTileError, TILE_LIMIT, directory, encode_directory, expand,
+                            inspect, polygon_contains, remove_empty_tiles, sample_tile)
 from range_source import range_source
 from verify_release import asset_url, stage_candidate, verified_asset
 
@@ -117,6 +119,35 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(polygon_contains(geometry, (2, 2)))
         self.assertFalse(polygon_contains(geometry, (5, 5)))
         self.assertFalse(polygon_contains(geometry, (11, 5)))
+
+    def test_repack_drops_empty_run_and_preserves_shared_payloads(self):
+        raw, packed = (self.work / name for name in ("raw.pmtiles", "packed.pmtiles"))
+        first, empty, last = (gzip.compress(data) for data in (b"first", b"", b"last"))
+        tile_data = first + empty + last
+        leaf = gzip.compress(encode_directory([(0, 1, len(first), 0),
+                                                (1, 2, len(empty), len(first)),
+                                                (3, 1, len(last), len(first) + len(empty)),
+                                                (4, 1, len(first), 0)]))
+        root = gzip.compress(encode_directory([(0, 0, len(leaf), 0)]))
+        metadata = gzip.compress(b'{"vector_layers":[{"id":"water"}]}')
+        tile_offset = 127 + len(root)
+        meta_offset = tile_offset + len(tile_data)
+        header = bytearray(127)
+        header[:8] = b"PMTiles\x03"
+        struct.pack_into("<11Q", header, 8, 127, len(root), meta_offset, len(metadata),
+                         meta_offset + len(metadata), len(leaf), tile_offset, len(tile_data), 5, 4, 3)
+        header[96:102] = bytes((1, 2, 2, 1, 0, 1))
+        struct.pack_into("<4i", header, 102, -10000000, -10000000, 10000000, 10000000)
+        raw.write_bytes(header + root + tile_data + metadata + leaf)
+        with self.assertRaises(EmptyTileError):
+            inspect(raw, regional=False, client_layout=False)
+        self.assertEqual(remove_empty_tiles(raw, packed), 2)
+        self.assertEqual(inspect(packed, regional=False)["tiles"], 3)
+        data = packed.read_bytes()
+        leaf_offset, leaf_len, tile_offset, _ = struct.unpack_from("<4Q", data, 40)
+        self.assertEqual(list(directory(gzip.decompress(data[leaf_offset:leaf_offset + leaf_len]))),
+                         [(0, 1, len(first), 0), (3, 1, len(last), len(first)), (4, 1, len(first), 0)])
+        self.assertEqual(data[tile_offset:], first + last)
 
     def test_catalog_keeps_baseline_and_hierarchy(self):
         baseline = build_region.load_json(build_region.ROOT / "catalog.json")

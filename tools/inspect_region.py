@@ -1,4 +1,5 @@
 """Bounded PMTiles v3 inspection and MVT sample summaries."""
+from bisect import bisect_left
 import gzip
 import hashlib
 import io
@@ -6,11 +7,16 @@ import json
 import math
 import re
 import struct
+from itertools import accumulate
 
 TILE_LIMIT = 4 * 1024**2
 PACKAGE_LIMIT = 1536 * 1024**2
 METADATA_LIMIT = DIRECTORY_LIMIT = 2 * 1024**2
 REQUIRED = {"water", "transportation", "building", "place"}
+
+
+class EmptyTileError(ValueError):
+    """An indexed gzip stream expands to an empty MVT."""
 
 
 def require(condition, message):
@@ -72,6 +78,92 @@ def directory(data):
         offset += length
 
 
+def encode_directory(entries):
+    def varints(values):
+        for value in values:
+            while value >= 128:
+                yield (value & 127) | 128
+                value >>= 7
+            yield value
+
+    ids, runs, lengths, offsets = zip(*entries)
+    deltas = [tile_id - previous for tile_id, previous in zip(ids, (0, *ids))]
+    encoded_offsets = [offset + 1 if i == 0 or offset != offsets[i - 1] + lengths[i - 1] else 0
+                       for i, offset in enumerate(offsets)]
+    return b"".join(bytes(varints(values)) for values in
+                    [(len(entries),), deltas, runs, lengths, encoded_offsets])
+
+
+def remove_empty_tiles(path, output):
+    """Drop zero-byte MVTs from a clustered Planetiler checkpoint, preserving other payloads."""
+    with path.open("rb") as stream:
+        def read(start, length):
+            stream.seek(start)
+            data = stream.read(length)
+            require(len(data) == length, "Truncated PMTiles section during repack")
+            return data
+
+        header = bytearray(read(0, 127))
+        require(header[:8] == b"PMTiles\x03" and header[96:100] == bytes((1, 2, 2, 1)),
+                "Expected a clustered PMTiles v3 checkpoint with gzip directories and MVTs")
+        root, root_len, meta, meta_len, leaf, leaf_len, tiles, tiles_len = struct.unpack_from("<8Q", header, 8)
+        groups = []
+        contents = {}
+        removed = {}
+        metadata = read(meta, meta_len)
+        for entry in directory(expand(read(root, root_len), DIRECTORY_LIMIT)):
+            tile_id, run, length, offset = entry
+            require(run or offset + length <= leaf_len, "Leaf directory exceeds its section")
+            entries = [entry] if run else list(directory(expand(read(leaf + offset, length), DIRECTORY_LIMIT)))
+            groups.append((not run, entries))
+            for _, tile_run, tile_length, tile_offset in entries:
+                require(tile_run and 0 < tile_length <= TILE_LIMIT and tile_offset + tile_length <= tiles_len,
+                        "Invalid tile index during repack")
+                if tile_offset in contents:
+                    require(contents[tile_offset] == tile_length, "Tile offset has conflicting lengths")
+                    continue
+                contents[tile_offset] = tile_length
+                if not expand(read(tiles + tile_offset, tile_length), TILE_LIMIT):
+                    removed[tile_offset] = tile_length
+        require(removed and len(removed) < len(contents), "Repack needs both empty and nonempty tiles")
+        offsets = sorted(removed)
+        cumulative = list(accumulate((removed[offset] for offset in offsets), initial=0))
+        roots = []
+        leaves = bytearray()
+        entries_count = addressed_count = 0
+        for is_leaf, entries in groups:
+            kept = [(tile_id, run, length, offset - cumulative[bisect_left(offsets, offset)])
+                    for tile_id, run, length, offset in entries if offset not in removed]
+            if not kept:
+                continue
+            entries_count += len(kept)
+            addressed_count += sum(run for _, run, _, _ in kept)
+            if is_leaf:
+                compressed = gzip.compress(encode_directory(kept), mtime=0)
+                roots.append((kept[0][0], 0, len(compressed), len(leaves)))
+                leaves.extend(compressed)
+            else:
+                roots.extend(kept)
+        root_data = gzip.compress(encode_directory(roots), mtime=0)
+        require(127 + len(root_data) <= 16384, "Repacked root exceeds the PMTiles limit")
+        meta = 127 + len(root_data)
+        leaf = meta + len(metadata)
+        struct.pack_into("<11Q", header, 8, 127, len(root_data), meta, len(metadata), leaf, len(leaves),
+                         leaf + len(leaves), tiles_len - cumulative[-1], addressed_count, entries_count,
+                         len(contents) - len(removed))
+        with output.open("xb") as target:
+            for section in (header, root_data, metadata, leaves):
+                target.write(section)
+            start = 0
+            for end in (*offsets, tiles_len):
+                while start < end:
+                    chunk = read(tiles + start, min(end - start, 1024**2))
+                    target.write(chunk)
+                    start += len(chunk)
+                start += removed.get(end, 0)
+        return struct.unpack("<Q", read(72, 8))[0] - addressed_count
+
+
 def inspect(path, regional=True, client_layout=True):
     size = path.stat().st_size
     require(127 < size <= PACKAGE_LIMIT, "Archive is empty, truncated or above 1.5 GiB")
@@ -117,7 +209,8 @@ def inspect(path, regional=True, client_layout=True):
         zooms = set()
         for tile_id, run, length, offset in entries(read(root, root_len), True):
             payload = expand(read(tiles + offset, length), TILE_LIMIT)
-            require(payload, f"Empty MVT payload at tile ID {tile_id}")
+            if not payload:
+                raise EmptyTileError(f"Empty MVT payload at tile ID {tile_id}")
             max_compressed = max(max_compressed, length)
             max_expanded = max(max_expanded, len(payload))
             count += run
