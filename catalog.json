@@ -72,6 +72,32 @@
       "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
       "license": "ODbL 1.0",
       "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/jawa-v1/jawa-v1.pmtiles"
+    },
+    {
+      "schemaVersion": 1,
+      "formatVersion": 3,
+      "regionId": "sumatra",
+      "parentId": "indonesia",
+      "countryCode": "ID",
+      "isBaseMap": false,
+      "name": "Sumatra dan Perairan Sekitarnya",
+      "version": 1,
+      "publishedAt": "2027-01-01T19:05:46Z",
+      "dataDate": "2026-12-31",
+      "sizeBytes": 374639064,
+      "sha256": "bde001bc11c18cb7cc8ec18f6191dc3fa5d59c4b843ac46a5092bf610413c14b",
+      "bounds": {
+        "minLon": 94.5,
+        "minLat": -6.5,
+        "maxLon": 109.25,
+        "maxLat": 7.5
+      },
+      "minZoom": 0,
+      "maxZoom": 14,
+      "source": "Geofabrik Indonesia · Planetiler 0.10.2 / OpenMapTiles",
+      "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
+      "license": "ODbL 1.0",
+      "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/sumatra-v1/sumatra-v1.pmtiles"
     }
   ]
 }
