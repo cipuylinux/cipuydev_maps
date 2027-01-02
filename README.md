@@ -3,9 +3,11 @@
 Offline geographic map packages for mobile
 and geospatial applications.
 
-## Available Regions
+## Indonesia v1
 
-- Indonesia
+The [catalog](catalog.json) contains the Indonesia overview and seven detailed
+packages for Jawa, Sumatra, Kalimantan, Bali–Nusa Tenggara, Sulawesi, Maluku and
+Papua. Active development is paused. See the [maintenance guide](docs/MAINTENANCE.md).
 
 ## Supported Format
 
@@ -21,10 +23,12 @@ versioned GitHub Releases.
 
 ## Data Sources
 
-- Natural Earth
+- The overview uses Natural Earth.
+- The detailed regions use OpenStreetMap via Geofabrik with the Planetiler
+  OpenMapTiles profile, OSM-derived water polygons and lake centerlines, and
+  Natural Earth.
 
-See ATTRIBUTION.md for data sources,
-copyright and licensing information.
+See [data attribution and licenses](ATTRIBUTION.md).
 
 ## Disclaimer
 

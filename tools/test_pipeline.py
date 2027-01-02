@@ -1,4 +1,5 @@
 from copy import deepcopy
+import errno
 import gzip
 import io
 import json
@@ -19,7 +20,7 @@ import build_region
 from inspect_region import (EmptyTileError, TILE_LIMIT, directory, encode_directory, expand,
                             inspect, polygon_contains, remove_empty_tiles, sample_tile)
 from range_source import range_source
-from verify_release import asset_url, stage_candidate, stage_verified, verified_asset
+from verify_release import add_release, asset_url, stage_candidate, stage_verified, validate_catalog, verified_asset
 
 
 class PipelineTests(unittest.TestCase):
@@ -35,7 +36,7 @@ class PipelineTests(unittest.TestCase):
         regions = build_region.configuration()
         self.assertEqual(len(regions), 7)
         with self.assertRaisesRegex(ValueError, "Unknown region"):
-            build_region.build(SimpleNamespace(region="../bad", check_config=False))
+            build_region.build(SimpleNamespace(region="../bad", check_config=False, samples=None))
 
     def test_default_workspace_from_another_directory(self):
         env = {key: value for key, value in os.environ.items() if key != "MAP_WORK_DIR"}
@@ -69,17 +70,33 @@ class PipelineTests(unittest.TestCase):
                     build_region.output_paths(self.work, region)
                 link.unlink()
 
+    def test_checked_input_rejects_nonrelative_paths_and_symlink_escape(self):
+        target = self.work / "input"
+        target.touch()
+        outside = build_region.ROOT / "README.md"
+        link = self.work / "link"
+        link.symlink_to(outside)
+        for path in (str(target), "folder/../input", "link"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                build_region.checked_input({"path": path}, self.work)
+
+    def test_invalid_sample_is_rejected_before_build(self):
+        points = self.work / "points.json"
+        points.write_text('{"bad":[true,-5]}')
+        with self.assertRaisesRegex(ValueError, "Invalid sample point"):
+            build_region.build(SimpleNamespace(region="jawa", check_config=False, samples=points))
+
     def test_missing_tool(self):
         with patch.dict(os.environ, {"PMTILES_BIN": str(self.work / "missing")}):
             with self.assertRaisesRegex(ValueError, "CLI is missing"):
-                build_region.build(SimpleNamespace(region="jawa", check_config=False))
+                build_region.build(SimpleNamespace(region="jawa", check_config=False, samples=None))
 
     def test_existing_output_is_preserved(self):
         path = self.work / "output/jawa-v1.pmtiles"
         path.parent.mkdir()
         path.write_bytes(b"existing")
         with self.assertRaisesRegex(ValueError, "Output collision"):
-            build_region.build(SimpleNamespace(region="jawa", check_config=False))
+            build_region.build(SimpleNamespace(region="jawa", check_config=False, samples=None))
         self.assertEqual(path.read_bytes(), b"existing")
 
     def test_interrupted_build_cleans_stage(self):
@@ -90,7 +107,32 @@ class PipelineTests(unittest.TestCase):
               patch.object(build_region, "run", return_value=b"pmtiles 1.31.2"),
               patch.object(build_region, "extract", side_effect=KeyboardInterrupt)):
             with self.assertRaises(KeyboardInterrupt):
-                build_region.build(SimpleNamespace(region="jawa", check_config=False))
+                build_region.build(SimpleNamespace(region="jawa", check_config=False, samples=None))
+        self.assertEqual(list((self.work / "output").iterdir()), [])
+        self.assertEqual(list((self.work / "staging").iterdir()), [])
+
+    def test_build_promotion_rolls_back_archive_after_rename_failure(self):
+        (self.work / "upstream.json").write_text("{}")
+        region = build_region.configuration()["jawa"]
+        info = {"bounds": region["bounds"], "minZoom": 0, "maxZoom": 14, "sha256": "a" * 64,
+                "metadata": {"vector_layers": []}}
+        source = self.release_receipt(region)["source"] | {"mode": "local-pmtiles"}
+
+        def extract(_pmtiles, _source, _region, archive, _stage, _work):
+            archive.write_bytes(b"test archive")
+            return {}
+
+        header = json.dumps({"bounds": region["bounds"], "center": [110, -6, 7]}).encode()
+        with (patch.object(build_region, "source_config", return_value=source),
+              patch.object(build_region, "pmtiles_tool", return_value="pmtiles"),
+              patch.object(build_region, "run", return_value=header),
+              patch.object(build_region, "extract", side_effect=extract),
+              patch.object(build_region, "inspect", return_value=info),
+              patch.object(build_region, "samples", return_value={}),
+              patch("verify_release.stage_candidate"),
+              patch.object(Path, "rename", side_effect=OSError(errno.ENOSPC, "disk full")),
+              self.assertRaisesRegex(OSError, "disk full")):
+            build_region.build(SimpleNamespace(region="jawa", check_config=False, samples=None))
         self.assertEqual(list((self.work / "output").iterdir()), [])
         self.assertEqual(list((self.work / "staging").iterdir()), [])
 
@@ -184,14 +226,17 @@ class PipelineTests(unittest.TestCase):
             receipt = self.release_receipt(region)
             return receipt, {"tag": receipt["tag"], "publishedAt": published}
 
-        with (patch("verify_release.load_json", side_effect=lambda _: deepcopy(baseline)),
+        def load(path):
+            return deepcopy(baseline) if path.name == "catalog.json" else build_region.load_json(path)
+
+        with (patch("verify_release.load_json", side_effect=load),
               patch("verify_release.verify", side_effect=[
                   verify(self.work, build_region.configuration()[batch[0]]), ValueError("digest mismatch")
               ])):
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 stage_verified(self.work, batch)
         self.assertEqual(list((self.work / "staging").iterdir()), [])
-        with (patch("verify_release.load_json", side_effect=lambda _: deepcopy(baseline)),
+        with (patch("verify_release.load_json", side_effect=load),
               patch("verify_release.verify", side_effect=verify) as verifier):
             output = stage_verified(self.work, batch)
         self.assertEqual(verifier.call_count, 5)
@@ -204,6 +249,52 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(build_region.load_json(manifest), item)
             self.assertEqual(item["publishedAt"], published)
         self.assertEqual(build_region.load_json(build_region.ROOT / "catalog.json"), public)
+
+    def test_catalog_rejects_invalid_publication_and_duplicates(self):
+        catalog = build_region.load_json(build_region.ROOT / "catalog.json")
+        validate_catalog(catalog, build_region.ROOT)
+        for value in (None, "", "2027-02-30T03:58:13Z", "2027-01-02"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                invalid = deepcopy(catalog)
+                invalid["regions"][0]["publishedAt"] = value
+                validate_catalog(invalid)
+        catalog["regions"].append(catalog["regions"][0])
+        with self.assertRaisesRegex(ValueError, "Duplicate catalog region"):
+            validate_catalog(catalog)
+
+    def test_catalog_rejects_lower_version_and_same_version_replacement(self):
+        baseline = build_region.load_json(build_region.ROOT / "catalog.json")
+        receipt = self.release_receipt(build_region.configuration()["jawa"])
+        for version in (1, 2):
+            catalog = deepcopy(baseline)
+            entry = next(entry for entry in catalog["regions"] if entry["regionId"] == "jawa")
+            entry["version"] = version
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "version rollback"):
+                add_release(receipt, self.work, "2027-01-02T00:00:00Z", catalog)
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_verified_single_and_batch_reject_null_publication(self):
+        staging = self.work / "staging"
+        (staging / "jawa-v1").mkdir(parents=True)
+        regions = build_region.configuration()
+        baseline = build_region.load_json(build_region.ROOT / "catalog.json")
+        jawa = next(entry for entry in baseline["regions"] if entry["regionId"] == "jawa")
+        receipt = self.release_receipt(regions["jawa"])
+        receipt["source"].update(dataDate=jawa["dataDate"], name=jawa["source"], attribution=jawa["attribution"])
+        receipt["archive"].update(sizeBytes=jawa["sizeBytes"], sha256=jawa["sha256"],
+                                  bounds=regions["jawa"]["bounds"])
+        good = (receipt, {"publishedAt": jawa["publishedAt"]})
+        for keys in (["jawa"], ["jawa", "sumatra"]):
+            bad = (self.release_receipt(regions[keys[-1]]), {"publishedAt": None})
+            with (self.subTest(keys=keys),
+                  patch("verify_release.verify", side_effect=[good, bad] if len(keys) > 1 else [bad]),
+                  self.assertRaisesRegex(ValueError, "publishedAt")):
+                stage_verified(self.work, keys)
+            self.assertEqual(list(staging.iterdir()), [staging / "jawa-v1"])
+            self.assertEqual(list((staging / "jawa-v1").iterdir()), [])
+        with patch("verify_release.verify", return_value=good):
+            output = stage_verified(self.work, ["jawa"])
+        self.assertEqual(build_region.load_json(output / "catalog.json"), baseline)
 
     def test_public_asset_must_match(self):
         archive = {"sizeBytes": 800, "sha256": "a" * 64}
@@ -247,7 +338,8 @@ class RangeTests(unittest.TestCase):
             with range_source("https://example.org/pinned.pmtiles", etag, 16385) as (url, stats):
                 with urlopen(Request(url, headers={"Range": "bytes=16384-16384"}), timeout=2) as result:
                     self.assertEqual(result.read(), b"x")
-                for interval, error in [("bytes=0-17999", 416), ("bytes=16385-16385", 502)]:
+                for interval, error in [("bytes=0-17999", 416), ("bytes=" + "9" * 30 + "-1", 416),
+                                        ("bytes=16385-16385", 502)]:
                     with self.subTest(interval=interval), self.assertRaises(HTTPError) as raised:
                         urlopen(Request(url, headers={"Range": interval}), timeout=2)
                     self.assertEqual(raised.exception.code, error)

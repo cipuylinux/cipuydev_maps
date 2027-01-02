@@ -96,24 +96,36 @@ def encode_directory(entries):
 
 def remove_empty_tiles(path, output):
     """Drop zero-byte MVTs from a clustered Planetiler checkpoint, preserving other payloads."""
+    size = path.stat().st_size
+    require(127 < size <= PACKAGE_LIMIT, "Invalid checkpoint size during repack")
     with path.open("rb") as stream:
         def read(start, length):
+            require(127 <= start <= start + length <= size,
+                    "Invalid PMTiles section during repack")
             stream.seek(start)
             data = stream.read(length)
             require(len(data) == length, "Truncated PMTiles section during repack")
             return data
 
-        header = bytearray(read(0, 127))
+        header = bytearray(stream.read(127))
         require(header[:8] == b"PMTiles\x03" and header[96:100] == bytes((1, 2, 2, 1)),
                 "Expected a clustered PMTiles v3 checkpoint with gzip directories and MVTs")
-        root, root_len, meta, meta_len, leaf, leaf_len, tiles, tiles_len = struct.unpack_from("<8Q", header, 8)
+        root, root_len, meta, meta_len, leaf, leaf_len, tiles, tiles_len, original_count = struct.unpack_from(
+            "<9Q", header, 8)
+        require(0 < root_len <= 16384 - root and 0 < meta_len <= METADATA_LIMIT and
+                tiles_len > 0, "Invalid section lengths during repack")
+        end = 127
+        for start, length in sorted(((root, root_len), (meta, meta_len), (leaf, leaf_len), (tiles, tiles_len))):
+            require(start >= end and start + length <= size, "Overlapping or truncated section during repack")
+            end = start + length
         groups = []
         contents = {}
         removed = {}
         metadata = read(meta, meta_len)
         for entry in directory(expand(read(root, root_len), DIRECTORY_LIMIT)):
             tile_id, run, length, offset = entry
-            require(run or offset + length <= leaf_len, "Leaf directory exceeds its section")
+            require(run or (0 < length <= DIRECTORY_LIMIT and offset + length <= leaf_len),
+                    "Leaf directory exceeds its section")
             entries = [entry] if run else list(directory(expand(read(leaf + offset, length), DIRECTORY_LIMIT)))
             groups.append((not run, entries))
             for _, tile_run, tile_length, tile_offset in entries:
@@ -125,6 +137,10 @@ def remove_empty_tiles(path, output):
                 contents[tile_offset] = tile_length
                 if not expand(read(tiles + tile_offset, tile_length), TILE_LIMIT):
                     removed[tile_offset] = tile_length
+        end = 0
+        for offset, length in sorted(contents.items()):
+            require(offset >= end, "Overlapping tile payloads during repack")
+            end = offset + length
         require(removed and len(removed) < len(contents), "Repack needs both empty and nonempty tiles")
         offsets = sorted(removed)
         cumulative = list(accumulate((removed[offset] for offset in offsets), initial=0))
@@ -161,7 +177,7 @@ def remove_empty_tiles(path, output):
                     target.write(chunk)
                     start += len(chunk)
                 start += removed.get(end, 0)
-        return struct.unpack("<Q", read(72, 8))[0] - addressed_count
+        return original_count - addressed_count
 
 
 def inspect(path, regional=True, client_layout=True):

@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
-from threading import Lock, Thread
+from threading import BoundedSemaphore, Lock, Thread
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -14,6 +14,28 @@ TRANSFER_LIMIT = 2 * 1024**3
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, newurl):
         return None
+
+
+class RangeServer(ThreadingHTTPServer):
+    def __init__(self, address, handler):
+        self.slots = BoundedSemaphore(4)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 @contextmanager
@@ -54,11 +76,13 @@ def range_source(url, etag, budget):
         require(len(data) == 16384 and data[:8] == b"PMTiles\x03", "Invalid PMTiles v3 range probe")
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def log_message(self, *_):
             pass
 
         def do_GET(self):
-            match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+            match = re.fullmatch(r"bytes=([0-9]{1,20})-([0-9]{1,20})", self.headers.get("Range", ""))
             if self.path != "/source.pmtiles" or not match:
                 self.send_error(416)
                 return
@@ -88,7 +112,7 @@ def range_source(url, etag, budget):
                 except OSError:
                     return
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with RangeServer(("127.0.0.1", 0), Handler) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:

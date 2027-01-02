@@ -1,6 +1,6 @@
 """Build and audit one region using approved inputs."""
 import argparse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import date
 import fcntl
 import hashlib
@@ -52,6 +52,16 @@ def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
+@contextmanager
+def directory_lock(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def contains(outer, inner):
     return (outer[0] <= inner[0] < inner[2] <= outer[2] and
             outer[1] <= inner[1] < inner[3] <= outer[3])
@@ -63,7 +73,9 @@ def configuration():
     groups = {group["regionId"]: group for group in catalog["groups"]}
     require(catalog["schemaVersion"] == 1 and len(groups) == len(catalog["groups"]),
             "Invalid catalog hierarchy")
-    base = next(item for item in catalog["regions"] if item["regionId"] == "indonesia-base")
+    bases = [item for item in catalog["regions"] if item["regionId"] == "indonesia-base"]
+    require(len(bases) == 1, "Expected exactly one Indonesia base package")
+    base = bases[0]
     outer = [base["bounds"][axis] for axis in ("minLon", "minLat", "maxLon", "maxLat")]
     regions = {}
     for region_id, settings in config["regions"].items():
@@ -144,7 +156,9 @@ def source_config(path):
 
 
 def checked_input(specification, work):
-    path = (work / specification["path"]).resolve()
+    relative = Path(specification["path"])
+    require(not relative.is_absolute() and ".." not in relative.parts, "Expected a workspace-relative input path")
+    path = (work / relative).resolve()
     require(path.is_relative_to(work) and path.is_file(), f"Missing external input: {path}")
     require(digest(path) == specification["sha256"], f"Input checksum mismatch: {path.name}")
     return path
@@ -220,8 +234,12 @@ def planetiler(java, source, region, archive, stage, work):
     log = cache / "planetiler.log"
     layer_stats = cache / "raw.pmtiles.layerstats.tsv.gz"
     started = monotonic()
-    with (cache / "build.lock").open("a") as lock:
+    lock_path = cache / "build.lock"
+    with open(lock_path, "a", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW)) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for path in (checkpoint, log, layer_stats):
+            require(not path.is_symlink() and (not path.exists() or path.is_file()),
+                    f"Expected a regular Planetiler cache file: {path.name}")
         reused = checkpoint.is_file()
         if not reused:
             print(f"Planetiler log: {log}", flush=True)
@@ -283,6 +301,20 @@ def samples(pmtiles, archive, stage, region, extra):
     return result
 
 
+def load_samples(path, region):
+    points = load_json(Path(path))
+    require(isinstance(points, dict), "Expected an object of named sample points")
+    if region["regionId"] == "jawa":
+        require(not JAVA_SAMPLES.keys() & points.keys(), "Additional sample names must be unique")
+    west, south, east, north = region["bounds"]
+    for label, point in points.items():
+        require(label.strip() and isinstance(point, list) and len(point) == 2 and
+                all(type(value) in (int, float) for value in point), f"Invalid sample point: {label}")
+        lon, lat = point
+        require(west <= lon <= east and south <= lat <= north, f"Sample outside region: {label}")
+    return points
+
+
 def output_paths(work, region):
     tag = f"{region['regionId']}-v{region['version']}"
     destination = work / "output" / f"{tag}.pmtiles"
@@ -302,6 +334,7 @@ def build(args):
     work = external_work_dir()
     tag, destination, staging = output_paths(work, region)
     require(not os.path.lexists(destination) and not os.path.lexists(staging), f"Output collision for {tag}")
+    extra = load_samples(args.samples, region) if args.samples else {}
     pmtiles = pmtiles_tool(work)
     override = os.environ.get("MAP_SOURCE_CONFIG")
     path = Path(override).expanduser() if override else work / "upstream.json"
@@ -357,7 +390,6 @@ def build(args):
         info = inspect(archive)
         require(info["metadata"] == metadata, "Packaged metadata differs from the validated metadata")
         show = run([pmtiles, "show", str(archive)], stage, capture=True).decode()
-        extra = load_json(Path(args.samples)) if args.samples else {}
         sample_results = samples(pmtiles, archive, stage, region, extra)
         declared = {layer["id"] for layer in info["metadata"]["vector_layers"]}
         observed = {layer for sample in sample_results.values() for layer in sample["layers"]}
@@ -371,12 +403,15 @@ def build(args):
         (bundle / "SHA256SUMS").write_text(f"{info['sha256']}  {destination.name}\n")
         from verify_release import stage_candidate
         stage_candidate(receipt, bundle, published_at=None)
-        os.link(archive, destination)
-        try:
-            bundle.rename(staging)
-        except BaseException:
-            destination.unlink()
-            raise
+        with directory_lock(staging.parent):
+            require(not os.path.lexists(staging), f"Output collision for {tag}")
+            try:
+                os.link(archive, destination)
+                bundle.rename(staging)
+            except BaseException:
+                if bundle.exists() and destination.exists() and archive.samefile(destination):
+                    destination.unlink()
+                raise
     print(f"{destination}\n{info['sizeBytes']} bytes · SHA-256 {info['sha256']}\n"
           f"Zoom {info['minZoom']}–{info['maxZoom']} · bounds {info['bounds']} · {info['tiles']} tiles\n"
           f"Sampled layers: {', '.join(sorted(observed))} · review: {staging}")
