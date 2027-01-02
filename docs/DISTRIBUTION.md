@@ -33,3 +33,11 @@ python3 -B tools/verify_release.py jawa
 ```
 
 Review the verified catalog diff in the workspace's `staging/jawa-v1/verified/` directory. Copy the verified catalog and manifest into the repository after review. Any required access to the corresponding machine-readable data must be live at publication. The verifier writes its results to the local workspace. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets)
+
+After all five regional releases are public, verify them together from the repository root.
+
+```bash
+python3 -B tools/verify_release.py kalimantan bali-nusra sulawesi maluku papua
+```
+
+The batch writes a cumulative catalog, five manifests and the verification receipts under `staging/verified-batch/` in the local workspace. It starts from the checked-in catalog and makes the batch available only after every requested asset passes. Review the eight catalog entries and copy the catalog and the five manifests from that directory together.

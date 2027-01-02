@@ -45,6 +45,8 @@ Jawa's planned bounds are 104.5°E to 116.35°E and 9.5°S to 4.75°S. The weste
 
 The seven configured rectangles overlap across the Sunda and Bali straits, the Java and Karimata seas, the Makassar Strait, and the seas around Sulawesi, Maluku and Papua. These planned overlaps require verification against each generated archive and tile coverage along the seams. The Indonesia overview fills areas outside detailed regional footprints.
 
+Sulawesi extends east to 127.35°E to cover the eastern Talaud islands, including Kakorotan and Marampit. Both islands fall north of the Maluku package.
+
 The build checks all indexed payloads against the 4 MiB compressed and expanded limits and checks sampled MVT feature types, classes and label values at representative coastal, inland and open-water locations. Use `--samples /path/to/local-points.json` for additional named `[longitude, latitude]` checks. The local receipt reports declared layers and sample observations. Review island outlines, water/land transitions, roads and buildings visually, and review actual harbor, ferry, pier and seamark tags before publishing. A tile's presence or an empty optional layer says little about the coverage of a specific feature. Keep local sample coordinates and build receipts out of publication assets.
 
 ```bash

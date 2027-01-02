@@ -1,3 +1,4 @@
+from copy import deepcopy
 import gzip
 import io
 import json
@@ -18,7 +19,7 @@ import build_region
 from inspect_region import (EmptyTileError, TILE_LIMIT, directory, encode_directory, expand,
                             inspect, polygon_contains, remove_empty_tiles, sample_tile)
 from range_source import range_source
-from verify_release import asset_url, stage_candidate, verified_asset
+from verify_release import asset_url, stage_candidate, stage_verified, verified_asset
 
 
 class PipelineTests(unittest.TestCase):
@@ -149,21 +150,60 @@ class PipelineTests(unittest.TestCase):
                          [(0, 1, len(first), 0), (3, 1, len(last), len(first)), (4, 1, len(first), 0)])
         self.assertEqual(data[tile_offset:], first + last)
 
-    def test_catalog_keeps_baseline_and_hierarchy(self):
-        baseline = build_region.load_json(build_region.ROOT / "catalog.json")
-        receipt = {
-            "tag": "sumatra-v1", "region": build_region.configuration()["sumatra"],
+    def release_receipt(self, region):
+        return {
+            "tag": f"{region['regionId']}-v{region['version']}", "region": region,
             "archive": {"sizeBytes": 800, "sha256": "a" * 64, "bounds": [94.5, -6.5, 109.25, 7.5],
                         "minZoom": 0, "maxZoom": 14},
             "source": {"dataDate": "2026-12-21", "name": "Test source", "attribution": "Test credits",
                        "url": "https://example.org/input", "machineReadableUrl": "https://example.org/database"},
         }
-        stage_candidate(receipt, self.work, published_at=None)
+
+    def test_catalog_keeps_baseline_and_hierarchy(self):
+        public = build_region.load_json(build_region.ROOT / "catalog.json")
+        baseline = {**public, "regions": [entry for entry in public["regions"]
+                                        if entry["regionId"] in {"indonesia-base", "jawa", "sumatra"}]}
+        receipt = self.release_receipt(build_region.configuration()["kalimantan"])
+        with patch("verify_release.load_json", side_effect=lambda _: deepcopy(baseline)):
+            stage_candidate(receipt, self.work, published_at=None)
         candidate = json.loads((self.work / "catalog.json").read_text())
         self.assertEqual(candidate["groups"], baseline["groups"])
         self.assertEqual(baseline["regions"], candidate["regions"][:-1])
         self.assertIsNone(candidate["regions"][-1]["publishedAt"])
-        self.assertEqual(baseline, build_region.load_json(build_region.ROOT / "catalog.json"))
+        self.assertEqual(public, build_region.load_json(build_region.ROOT / "catalog.json"))
+
+    def test_verified_batch_is_cumulative_and_atomic(self):
+        public = build_region.load_json(build_region.ROOT / "catalog.json")
+        baseline = {**public, "regions": [entry for entry in public["regions"]
+                                        if entry["regionId"] in {"indonesia-base", "jawa", "sumatra"}]}
+        batch = ["kalimantan", "bali-nusra", "sulawesi", "maluku", "papua"]
+        published = "2027-01-02T03:58:13Z"
+        (self.work / "staging").mkdir()
+
+        def verify(work, region):
+            receipt = self.release_receipt(region)
+            return receipt, {"tag": receipt["tag"], "publishedAt": published}
+
+        with (patch("verify_release.load_json", side_effect=lambda _: deepcopy(baseline)),
+              patch("verify_release.verify", side_effect=[
+                  verify(self.work, build_region.configuration()[batch[0]]), ValueError("digest mismatch")
+              ])):
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                stage_verified(self.work, batch)
+        self.assertEqual(list((self.work / "staging").iterdir()), [])
+        with (patch("verify_release.load_json", side_effect=lambda _: deepcopy(baseline)),
+              patch("verify_release.verify", side_effect=verify) as verifier):
+            output = stage_verified(self.work, batch)
+        self.assertEqual(verifier.call_count, 5)
+        catalog = build_region.load_json(output / "catalog.json")
+        self.assertEqual(catalog["groups"], baseline["groups"])
+        self.assertEqual(catalog["regions"][:3], baseline["regions"])
+        self.assertEqual([item["regionId"] for item in catalog["regions"][3:]], batch)
+        for item in catalog["regions"][3:]:
+            manifest = output / "manifests/world/asia/indonesia" / item["regionId"] / "v1.json"
+            self.assertEqual(build_region.load_json(manifest), item)
+            self.assertEqual(item["publishedAt"], published)
+        self.assertEqual(build_region.load_json(build_region.ROOT / "catalog.json"), public)
 
     def test_public_asset_must_match(self):
         archive = {"sizeBytes": 800, "sha256": "a" * 64}

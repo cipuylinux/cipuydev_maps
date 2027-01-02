@@ -20,7 +20,7 @@ def asset_url(tag):
     return f"https://github.com/{REPO}/releases/download/{tag}/{tag}.pmtiles"
 
 
-def stage_candidate(receipt, directory, published_at):
+def add_release(receipt, directory, published_at, catalog):
     region, archive, source = (receipt[key] for key in ("region", "archive", "source"))
     tag = receipt["tag"]
     manifest = {
@@ -34,15 +34,22 @@ def stage_candidate(receipt, directory, published_at):
         "source": source["name"], "attribution": source["attribution"],
         "license": LICENSE, "downloadUrl": asset_url(tag),
     }
-    catalog = load_json(ROOT / "catalog.json")
     previous = next((item for item in catalog["regions"] if item["regionId"] == region["regionId"]), None)
-    if previous is not None:
+    if previous is not None and previous != manifest:
         require(region["version"] > previous["version"] and
                 (published_at is None or published_at >= previous["publishedAt"]), "Catalog version rollback")
-    catalog["regions"] = [item for item in catalog["regions"] if item is not previous] + [manifest]
+    if previous != manifest:
+        catalog["regions"] = [item for item in catalog["regions"] if item is not previous] + [manifest]
     path = directory / "manifests/world/asia" / region["parentId"] / region["regionId"] / f"v{region['version']}.json"
     path.parent.mkdir(parents=True)
     write_json(path, manifest)
+
+
+def stage_candidate(receipt, directory, published_at):
+    region, archive, source = (receipt[key] for key in ("region", "archive", "source"))
+    tag = receipt["tag"]
+    catalog = load_json(ROOT / "catalog.json")
+    add_release(receipt, directory, published_at, catalog)
     write_json(directory / "catalog.json", catalog)
     if published_at is None:
         input_files = {
@@ -87,38 +94,61 @@ def verified_asset(release, tag, archive):
     return asset, published_at
 
 
+def verify(work, region):
+    tag, output, staging = output_paths(work, region)
+    receipt_path = staging / "build-receipt.json"
+    require(receipt_path.resolve().is_relative_to(work), "Build receipt must stay inside MAP_WORK_DIR")
+    receipt = load_json(receipt_path)
+    archive = receipt["archive"]
+    require(receipt["tag"] == tag and receipt["region"] == region and
+            output.stat().st_size == archive["sizeBytes"] and digest(output) == archive["sha256"],
+            "Local archive or region differs from the build receipt")
+    request = Request(f"{API}/releases/tags/{tag}", headers={"Accept": "application/vnd.github+json",
+                                                            "User-Agent": "CipuyDev-Maps release verifier"})
+    with build_opener(NoRedirect()).open(request, timeout=30) as response:
+        body = response.read(2 * 1024**2 + 1)
+        require(len(body) <= 2 * 1024**2, "Unexpected release API response size")
+        release = json.loads(body)
+    asset, published = verified_asset(release, tag, archive)
+    return receipt, {"tag": tag, "publishedAt": published, "asset": asset}
+
+
+def stage_verified(work, region_ids):
+    regions = configuration()
+    require(region_ids and len(set(region_ids)) == len(region_ids), "Region IDs must be unique")
+    for region_id in region_ids:
+        require(region_id in regions, f"Unknown region: {region_id}")
+    batch = len(region_ids) > 1
+    _, _, staging = output_paths(work, regions[region_ids[0]])
+    verified = work / "staging" / "verified-batch" if batch else staging / "verified"
+    require(verified.parent.resolve().is_relative_to(work), "Verified staging must stay inside MAP_WORK_DIR")
+    require(not verified.exists() and not verified.is_symlink(), f"Verified staging already exists: {verified}")
+    catalog = load_json(ROOT / "catalog.json")
+    require(all(item.get("publishedAt") for item in catalog["regions"]), "Baseline contains unpublished entries")
+    receipts = []
+    # Verify the full batch before making any catalog or manifest available.
+    with TemporaryDirectory(prefix=".verify-", dir=verified.parent) as temp:
+        candidate = Path(temp) / "verified"
+        candidate.mkdir()
+        for region_id in region_ids:
+            receipt, release = verify(work, regions[region_id])
+            add_release(receipt, candidate, release["publishedAt"], catalog)
+            receipts.append(release)
+        write_json(candidate / "catalog.json", catalog)
+        if batch:
+            write_json(candidate / "release-receipts.json", receipts)
+        else:
+            write_json(candidate / "release-receipt.json", receipts[0])
+        candidate.rename(verified)
+    return verified
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("region")
+    parser.add_argument("region", nargs="+")
     args = parser.parse_args()
     try:
-        region = configuration().get(args.region)
-        require(region, f"Unknown region: {args.region}")
-        work = external_work_dir()
-        tag, output, staging = output_paths(work, region)
-        verified = staging / "verified"
-        require(not verified.exists() and not verified.is_symlink(), f"Verified staging already exists: {verified}")
-        receipt_path = staging / "build-receipt.json"
-        require(receipt_path.resolve().is_relative_to(work), "Build receipt must stay inside MAP_WORK_DIR")
-        receipt = load_json(receipt_path)
-        archive = receipt["archive"]
-        require(receipt["tag"] == tag and receipt["region"] == region and
-                output.stat().st_size == archive["sizeBytes"] and digest(output) == archive["sha256"],
-                "Local archive or region differs from the build receipt")
-        request = Request(f"{API}/releases/tags/{tag}", headers={"Accept": "application/vnd.github+json",
-                                                                "User-Agent": "CipuyDev-Maps release verifier"})
-        with build_opener(NoRedirect()).open(request, timeout=30) as response:
-            body = response.read(2 * 1024**2 + 1)
-            require(len(body) <= 2 * 1024**2, "Unexpected release API response size")
-            release = json.loads(body)
-        asset, published = verified_asset(release, tag, archive)
-        with TemporaryDirectory(prefix=".verify-", dir=staging) as temp:
-            candidate = Path(temp) / "verified"
-            candidate.mkdir()
-            stage_candidate(receipt, candidate, published)
-            write_json(candidate / "release-receipt.json", {"tag": tag, "publishedAt": published,
-                                                            "asset": asset})
-            candidate.rename(verified)
+        verified = stage_verified(external_work_dir(), args.region)
         print(f"Verified GitHub asset and staged catalog: {verified}")
     except (OSError, TypeError, ValueError, KeyError) as error:
         sys.exit(f"Verification blocked: {error}")
