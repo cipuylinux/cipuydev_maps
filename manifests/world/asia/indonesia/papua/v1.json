@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "formatVersion": 3,
+  "regionId": "papua",
+  "parentId": "indonesia",
+  "countryCode": "ID",
+  "isBaseMap": false,
+  "name": "Papua dan Perairan Sekitarnya",
+  "version": 1,
+  "publishedAt": "2027-01-02T02:11:34Z",
+  "dataDate": "2026-12-31",
+  "sizeBytes": 72174818,
+  "sha256": "ce207628b1370eb033da74431e0c7cd24b04a36cf54a091e9a7e62910587211c",
+  "bounds": {
+    "minLon": 129.0,
+    "minLat": -10.5,
+    "maxLon": 142.5,
+    "maxLat": 2.0
+  },
+  "minZoom": 0,
+  "maxZoom": 14,
+  "source": "Geofabrik Indonesia · Planetiler 0.10.2 / OpenMapTiles",
+  "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
+  "license": "ODbL 1.0",
+  "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/papua-v1/papua-v1.pmtiles"
+}

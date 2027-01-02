@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "formatVersion": 3,
+  "regionId": "bali-nusra",
+  "parentId": "indonesia",
+  "countryCode": "ID",
+  "isBaseMap": false,
+  "name": "Bali, Nusa Tenggara dan Perairan Sekitarnya",
+  "version": 1,
+  "publishedAt": "2027-01-02T02:11:27Z",
+  "dataDate": "2026-12-31",
+  "sizeBytes": 154593590,
+  "sha256": "e6f68f8b70047eb38a16d810cb36522891c7046d8840c48e02b9cfcd0ee08556",
+  "bounds": {
+    "minLon": 114.25,
+    "minLat": -11.75,
+    "maxLon": 126.5,
+    "maxLat": -5.25
+  },
+  "minZoom": 0,
+  "maxZoom": 14,
+  "source": "Geofabrik Indonesia · Planetiler 0.10.2 / OpenMapTiles",
+  "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
+  "license": "ODbL 1.0",
+  "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/bali-nusra-v1/bali-nusra-v1.pmtiles"
+}

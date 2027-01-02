@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "formatVersion": 3,
+  "regionId": "maluku",
+  "parentId": "indonesia",
+  "countryCode": "ID",
+  "isBaseMap": false,
+  "name": "Maluku dan Perairan Sekitarnya",
+  "version": 1,
+  "publishedAt": "2027-01-02T02:11:32Z",
+  "dataDate": "2026-12-31",
+  "sizeBytes": 96281793,
+  "sha256": "17aba13b3769b3097c192ce55c2e4892d6b0f6b67542268ecf4ea1c969361c62",
+  "bounds": {
+    "minLon": 124.0,
+    "minLat": -9.5,
+    "maxLon": 135.75,
+    "maxLat": 4.0
+  },
+  "minZoom": 0,
+  "maxZoom": 14,
+  "source": "Geofabrik Indonesia · Planetiler 0.10.2 / OpenMapTiles",
+  "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
+  "license": "ODbL 1.0",
+  "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/maluku-v1/maluku-v1.pmtiles"
+}

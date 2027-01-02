@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "formatVersion": 3,
+  "regionId": "sulawesi",
+  "parentId": "indonesia",
+  "countryCode": "ID",
+  "isBaseMap": false,
+  "name": "Sulawesi dan Perairan Sekitarnya",
+  "version": 1,
+  "publishedAt": "2027-01-02T02:11:29Z",
+  "dataDate": "2026-12-31",
+  "sizeBytes": 159587376,
+  "sha256": "19bb713f26c2e9572cbd5538f8c897914b985f0485e44f42a64fe8cce5df34a4",
+  "bounds": {
+    "minLon": 117.5,
+    "minLat": -8.5,
+    "maxLon": 127.35,
+    "maxLat": 6.0
+  },
+  "minZoom": 0,
+  "maxZoom": 14,
+  "source": "Geofabrik Indonesia · Planetiler 0.10.2 / OpenMapTiles",
+  "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
+  "license": "ODbL 1.0",
+  "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/sulawesi-v1/sulawesi-v1.pmtiles"
+}

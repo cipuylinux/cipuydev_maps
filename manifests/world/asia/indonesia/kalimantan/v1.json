@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "formatVersion": 3,
+  "regionId": "kalimantan",
+  "parentId": "indonesia",
+  "countryCode": "ID",
+  "isBaseMap": false,
+  "name": "Kalimantan dan Perairan Sekitarnya",
+  "version": 1,
+  "publishedAt": "2027-01-02T02:11:25Z",
+  "dataDate": "2026-12-31",
+  "sizeBytes": 187634009,
+  "sha256": "9f33cc4ae9c2aa866633bfa3a3c3fac9e61acdb9b92dbc7d735ab98c8d20b92c",
+  "bounds": {
+    "minLon": 107.25,
+    "minLat": -5.25,
+    "maxLon": 120.0,
+    "maxLat": 7.75
+  },
+  "minZoom": 0,
+  "maxZoom": 14,
+  "source": "Geofabrik Indonesia · Planetiler 0.10.2 / OpenMapTiles",
+  "attribution": "© OpenStreetMap contributors · © OpenMapTiles · Geofabrik · Made with Natural Earth",
+  "license": "ODbL 1.0",
+  "downloadUrl": "https://github.com/cipuylinux/cipuydev_maps/releases/download/kalimantan-v1/kalimantan-v1.pmtiles"
+}
